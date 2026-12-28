@@ -1,8 +1,8 @@
 # Issue 1587
 
-Repro for [issue 1587](https://github.com/nunit/nunit3-vs-adapter/issues/1587): Cancel in Visual Studio Test Explorer Reported to Microsoft in
+Repro for [issue 1587](https://github.com/nunit/nunit3-vs-adapter/issues/1587): Cancel in Visual Studio Test Explorer
+does not run `finally`, `TearDown` or `OneTimeTearDown`. The test code is from the issue. Reported to Microsoft in
 [microsoft/testfx issue 13208](https://github.com/microsoft/testfx/issues/13208).
-does not run `finally`, `TearDown` or `OneTimeTearDown`. The test code is from the issue.
 
 ## Manual repro
 
