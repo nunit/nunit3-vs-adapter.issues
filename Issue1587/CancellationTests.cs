@@ -3,12 +3,16 @@ namespace Issue1587;
 [TestFixture]
 public class CancellationTests
 {
+    // C:\Temp\nunit-cancel.log as in the issue. CI sets NUNIT_CANCEL_LOG, since C:\Temp does not exist on Linux.
+    private static readonly string Log =
+        Environment.GetEnvironmentVariable("NUNIT_CANCEL_LOG") ?? @"C:\Temp\nunit-cancel.log";
+
     [Test]
     public async Task LongRunningTest()
     {
         var token = TestContext.CurrentContext.CancellationToken;
         File.AppendAllText(
-            @"C:\Temp\nunit-cancel.log",
+            Log,
             "Test started\n");
 
         try
@@ -21,7 +25,7 @@ public class CancellationTests
         finally
         {
             File.AppendAllText(
-                @"C:\Temp\nunit-cancel.log",
+                Log,
                 "Test finally executed\n");
         }
     }
@@ -30,7 +34,7 @@ public class CancellationTests
     public void TearDown()
     {
         File.AppendAllText(
-            @"C:\Temp\nunit-cancel.log",
+            Log,
             "TearDown executed\n");
     }
 
@@ -38,7 +42,7 @@ public class CancellationTests
     public void OneTimeTearDown()
     {
         File.AppendAllText(
-            @"C:\Temp\nunit-cancel.log",
+            Log,
             "OneTimeTearDown executed\n");
     }
 }
