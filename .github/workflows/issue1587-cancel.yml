@@ -16,6 +16,10 @@ on:
         type: choice
         options: [vstest, mtp]
         default: vstest
+      exec:
+        description: Linux only. Start dotnet test with exec, so it is the step's top-level process and gets the SIGINT itself
+        type: boolean
+        default: false
 
 permissions:
   actions: write  # the watcher cancels this run
@@ -61,17 +65,19 @@ jobs:
           ' > "$RUNNER_TEMP/watcher.log" 2>&1 &
 
       # Default shell for the os (bash on Linux, pwsh on Windows), as most workflows use.
+      # GitHub sends the cancel signal to the step's top-level process only. On Linux that is bash, which does not
+      # pass it on to dotnet unless dotnet replaces it (exec).
       # If the watcher fails, the step timeout cancels the step instead.
       - name: Test (VSTest)
         if: inputs.runner == 'vstest'
         timeout-minutes: 10
-        run: dotnet test Issue1587/Issue1587.csproj --no-build
+        run: ${{ inputs.exec && 'exec ' || '' }}dotnet test Issue1587/Issue1587.csproj --no-build
 
       - name: Test (MTP)
         if: inputs.runner == 'mtp'
         timeout-minutes: 10
         working-directory: Issue1587/harness/Mtp
-        run: dotnet test --no-build
+        run: ${{ inputs.exec && 'exec ' || '' }}dotnet test --no-build
 
       - name: Report
         if: always()
