@@ -76,23 +76,120 @@ Microsoft.NET.Test.Sdk 18.13.0, NUnit3TestAdapter 6.4.0, NUnit 5.1.0-beta.1, net
 
 `.github/workflows/issue1587-cancel.yml` (run it by hand, `workflow_dispatch`) builds the repro, starts the test, and
 cancels its own run 5 seconds after the test has started. The `Report` step (`if: always()`) prints the log.
-On Linux, the `launch` input says how `dotnet test` is started (`harness/github-test.sh`):
-
-1. `plain`: `dotnet test` under the step's bash.
-2. `exec`: `exec dotnet test`, so `dotnet test` replaces bash.
-3. `group`: `dotnet test` in its own process group. bash passes SIGINT and SIGTERM on to the whole group.
+Inputs: `os` (`ubuntu-latest`, `windows-latest`), `runner` (`vstest`, `mtp`) and, on Linux only, `launch` (`plain`,
+`exec`, `group`), which says how `dotnet test` is started (`harness/github-test.sh`).
 
 On cancel, GitHub sends SIGINT (Ctrl+C on Windows) to the step's top-level process only, waits 7.5 seconds, sends
-SIGTERM, waits 2.5 seconds and kills the process tree.
+SIGTERM, waits 2.5 seconds and kills the process tree. Steps with `if: always()` still run.
 
-Results, NUnit3TestAdapter 6.4.0:
+### Results
+
+NUnit3TestAdapter 6.4.0:
 
 | Runner           | VSTest: teardowns ran | MTP: teardowns ran | Notes                                                                                   |
 |------------------|-----------------------|--------------------|-----------------------------------------------------------------------------------------|
-| Linux, `plain`   | No                    | No                 | bash gets the SIGINT and does not pass it on; dotnet is killed after 10 seconds         |
+| Linux, `plain`   | No                    | No                 | bash gets the SIGINT and does not pass it on; dotnet is killed after about 10 seconds   |
 | Linux, `exec`    | No                    | No                 | `dotnet test` gets it (MTP: `Canceling the test session...`), but the test app does not |
-| Linux, `group`   | No                    | Yes                | The whole group gets SIGINT, as in a terminal                                           |
+| Linux, `group`   | No                    | Yes                | The whole process group gets SIGINT, as in a terminal                                   |
 | Windows (pwsh)   | No                    | Yes                | Ctrl+C reaches every process on the console                                             |
 
 MTP with 6.4.0 also reports `A test session start event was received without a corresponding test session end`. That is
 issue 1580, fixed by PR 1568 in 6.5.
+
+### VSTest or MTP
+
+The command is `dotnet test` in both cases. What runs behind it is set by the files around the test project:
+
+1. `global.json` in the folder where `dotnet test` runs, or a parent folder (SDK 10 or later):
+
+   ```json
+   { "test": { "runner": "Microsoft.Testing.Platform" } }
+   ```
+
+2. The test project:
+
+   ```xml
+   <OutputType>Exe</OutputType>
+   <EnableNUnitRunner>true</EnableNUnitRunner>
+   ```
+
+Without them, `dotnet test` runs VSTest. In the workflow, the MTP case runs in `harness/Mtp`, which has this
+`global.json`, and `Mtp.csproj` has `EnableNUnitRunner`. The VSTest case runs in this folder, which has no `global.json`.
+
+### The three ways to start dotnet test on Linux
+
+The question is which process gets GitHub's SIGINT. Process trees with MTP:
+
+```text
+plain:  runner -> bash -> dotnet test -> test app      SIGINT -> bash only
+exec:   runner -> dotnet test -> test app              SIGINT -> dotnet test only
+group:  runner -> bash -> [dotnet test -> test app]    SIGINT -> bash -> kill -INT to the whole [group]
+```
+
+With VSTest, the test app is `vstest.console -> testhost`.
+
+1. `plain`: bash gets the SIGINT and does not pass it on. `dotnet test` and the test app run on until GitHub kills the
+   process tree about 10 seconds later. No teardowns.
+2. `exec`: `exec` replaces bash with `dotnet test`, so `dotnet test` gets the SIGINT. With MTP it prints
+   `Canceling the test session...`, but the test app does not stop. No teardowns.
+3. `group`: the same as a terminal does on Ctrl+C. The SIGINT goes to the whole process group, so the MTP test app gets it
+   too, stops cooperatively and NUnit cancels `TestContext.CurrentContext.CancellationToken`. The teardowns run, with MTP
+   only.
+
+Inline in a workflow:
+
+```yaml
+# plain: what most workflows do. No teardowns on cancel.
+- name: Test
+  run: dotnet test --no-build
+
+# exec: dotnet test replaces the step's bash and gets the SIGINT. Still no teardowns with MTP.
+- name: Test
+  run: exec dotnet test --no-build
+
+# group: teardowns run on cancel, but only when dotnet test runs MTP (see VSTest or MTP above).
+# With VSTest, the testhost dies on SIGINT and no teardowns run.
+- name: Test
+  working-directory: tests   # the folder with the MTP global.json
+  run: |
+    set -m                                   # job control: the background job gets its own process group
+    dotnet test --no-build &
+    pid=$!
+    trap 'kill -INT -- -$pid' INT TERM       # on cancel, send SIGINT to the whole group
+    wait $pid                                # returns early when the trap runs
+    wait $pid                                # waits for the real end, and returns its exit code
+```
+
+Details of `group`:
+
+1. `set -m` is needed. Without it, a background job in a non-interactive bash shares the process group of bash and ignores
+   SIGINT.
+2. `-$pid`, with the minus sign, is the process group, not one process: `dotnet test` and the test app.
+3. The trap also catches the SIGTERM that GitHub sends 7.5 seconds after the SIGINT, and sends SIGINT once more.
+4. The second `wait` is needed, because the first one returns as soon as the trap has run.
+
+On Windows none of this is needed: `run: dotnet test --no-build` is enough, because Ctrl+C reaches every process on the
+console.
+
+### Why VSTest does not run the teardowns
+
+| Linux, `group` | Gets the SIGINT                                | What it does with it                                  | Teardowns |
+|----------------|------------------------------------------------|-------------------------------------------------------|-----------|
+| MTP            | `dotnet test` and the test app                 | The test app cancels cooperatively, NUnit's token fires | Yes     |
+| VSTest         | `dotnet test`, `vstest.console` and `testhost` | `vstest.console` aborts, `testhost` dies              | No        |
+
+1. VSTest has no cooperative cancel on a signal. On Ctrl+C or SIGINT, `vstest.console` aborts and `testhost` ends at once.
+   This is the same on Windows, and with `dotnet vstest`.
+2. VSTest cancels cooperatively only on the TranslationLayer message `CancelTestRun`, which IDEs such as VS Code send (see
+   `harness/VsCode`). `dotnet test` gives a CI step no way to send it.
+3. A SIGINT to `dotnet test` only (`exec`) does not help: VSTest ended within 2 seconds, without teardowns.
+
+So a CI run that can be cancelled with teardowns needs MTP, and on Linux also `group`. With VSTest, put cleanup that must
+happen in a separate `if: always()` step.
+
+### Not tested
+
+1. Adapter 6.5 on CI.
+2. A cancel from `timeout-minutes` or MTP `--timeout`.
+3. The exit code of `group` on a run that is not cancelled.
+4. A SIGINT to `testhost` only.
