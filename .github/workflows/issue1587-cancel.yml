@@ -16,10 +16,13 @@ on:
         type: choice
         options: [vstest, mtp]
         default: vstest
-      exec:
-        description: Linux only. Start dotnet test with exec, so it is the step's top-level process and gets the SIGINT itself
-        type: boolean
-        default: false
+      launch:
+        description: >-
+          Linux only. plain = dotnet test under bash; exec = dotnet test replaces bash and gets the SIGINT itself;
+          group = bash passes the SIGINT on to the process group of dotnet test and the test app
+        type: choice
+        options: [plain, exec, group]
+        default: plain
 
 permissions:
   actions: write  # the watcher cancels this run
@@ -66,18 +69,22 @@ jobs:
 
       # Default shell for the os (bash on Linux, pwsh on Windows), as most workflows use.
       # GitHub sends the cancel signal to the step's top-level process only. On Linux that is bash, which does not
-      # pass it on to dotnet unless dotnet replaces it (exec).
+      # pass it on. See the launch input.
       # If the watcher fails, the step timeout cancels the step instead.
-      - name: Test (VSTest)
-        if: inputs.runner == 'vstest'
+      - name: Test (Linux)
+        if: runner.os == 'Linux'
         timeout-minutes: 10
-        run: ${{ inputs.exec && 'exec ' || '' }}dotnet test Issue1587/Issue1587.csproj --no-build
+        working-directory: ${{ inputs.runner == 'mtp' && 'Issue1587/harness/Mtp' || 'Issue1587' }}
+        env:
+          LAUNCH: ${{ inputs.launch }}
+        # Sourced, so that exec replaces the step's own bash
+        run: source "$GITHUB_WORKSPACE/Issue1587/harness/github-test.sh"
 
-      - name: Test (MTP)
-        if: inputs.runner == 'mtp'
+      - name: Test (Windows)
+        if: runner.os == 'Windows'
         timeout-minutes: 10
-        working-directory: Issue1587/harness/Mtp
-        run: ${{ inputs.exec && 'exec ' || '' }}dotnet test --no-build
+        working-directory: ${{ inputs.runner == 'mtp' && 'Issue1587/harness/Mtp' || 'Issue1587' }}
+        run: dotnet test --no-build
 
       - name: Report
         if: always()
