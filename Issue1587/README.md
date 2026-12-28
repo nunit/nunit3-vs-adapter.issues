@@ -43,6 +43,17 @@ python harness/VisualStudio/vs_cancel.py <pid from te-dump start>
 te-dump close --pid <pid>
 ```
 
+The same in Visual Studio with MTP: open the MTP project instead. To see what Visual Studio sends to the test app, turn
+on the MTP diagnostic log before Visual Studio starts; the test app inherits the setting.
+
+```cmd
+set TESTINGPLATFORM_DIAGNOSTIC=1
+set TESTINGPLATFORM_DIAGNOSTIC_OUTPUT_DIRECTORY=C:\Temp\mtpdiag
+te-dump start harness/Mtp/Mtp.csproj
+python harness/VisualStudio/vs_cancel.py <pid from te-dump start>
+te-dump close --pid <pid>
+```
+
 VS Code (C# Dev Kit). `cancel` sends `CancelTestRun`, which C# Dev Kit sends for its Cancel button. `abort` sends
 `AbortTestRun`.
 
@@ -66,11 +77,34 @@ Microsoft.NET.Test.Sdk 18.13.0, NUnit3TestAdapter 6.4.0, NUnit 5.1.0-beta.1, net
 | Host                                | Teardowns ran | Notes                                                                     |
 |-------------------------------------|---------------|---------------------------------------------------------------------------|
 | Visual Studio Test Explorer, Cancel | No            | Tests pane: `Test run aborted`. No `Cancel requested` from the adapter    |
+| Visual Studio Test Explorer, MTP    | No            | First Cancel: nothing, the test runs on. Second Cancel: test app killed  |
 | VsCode `cancel`                     | Yes           | The adapter's cooperative stop ends the run within about 120 ms           |
 | VsCode `abort`                      | No            | testhost is killed, the same result as Visual Studio                       |
 | `dotnet test` (VSTest), Ctrl+C      | No            | testhost dies on Ctrl+C                                                   |
 | `dotnet vstest`, Ctrl+C             | No            | Same                                                                      |
 | `dotnet test` (MTP), Ctrl+C         | Yes           | The SDK then reports `A test session start event was received without a corresponding test session end` |
+
+### Visual Studio with MTP
+
+| Visual Studio 18.12.2, Cancel | First Cancel                                              | Second Cancel                     | Teardowns |
+|-------------------------------|-----------------------------------------------------------|-----------------------------------|-----------|
+| VSTest (this project)         | `Test run aborted` at once, testhost gone                 | -                                 | No        |
+| MTP, adapter 6.4.0            | Nothing; test keeps running, Cancel still enabled (2 min) | `Test run aborted`, test app gone | No        |
+| MTP, adapter 6.5.0-alpha.0.15 | Same                                                      | Same                              | No        |
+
+The MTP diagnostic log of the test app shows why:
+
+1. Visual Studio starts the test app in server mode (`--server --client-port ...`). The client is
+   `Microsoft Visual Studio Testing Platform Client` 1.0.1.
+2. The run starts with `Received testing/runTests request`.
+3. At the first Cancel, the log has `Server requested to shutdown`. There is no cancel request.
+4. The run's cancellation token is not cancelled after that. The adapter links that token to `executor.Cancel()`, so
+   the adapter never hears of the cancel, and the test runs on.
+5. At the second Cancel, Visual Studio kills the test app.
+
+So Visual Studio's Cancel does not ask for a cooperative cancel with VSTest (it acts like `AbortTestRun`) or with MTP (it
+sends a shutdown, which the MTP server does not turn into a cancel of the running tests). Adapter 6.5 makes no
+difference.
 
 ## GitHub Actions
 
@@ -193,3 +227,4 @@ happen in a separate `if: always()` step.
 2. A cancel from `timeout-minutes` or MTP `--timeout`.
 3. The exit code of `group` on a run that is not cancelled.
 4. A SIGINT to `testhost` only.
+5. Visual Studio 18.13.x, and the MTP diagnostic log with the VSTest-based Visual Studio run.
