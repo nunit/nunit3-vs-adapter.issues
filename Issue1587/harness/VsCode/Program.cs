@@ -1,6 +1,6 @@
 // Runs the repro through vstest.console the way an IDE does (TranslationLayer), and cancels or aborts it
 // once the test has started. VS Code (C# Dev Kit) cancels with CancelTestRun.
-// Usage: IdeCancel <test dll> <cancel|abort> [vstest.console.dll]
+// Usage: VsCodeCancel <test dll> <cancel|abort> [vstest.console.dll]
 using System.Diagnostics;
 using Microsoft.TestPlatform.VsTestConsole.TranslationLayer;
 using Microsoft.VisualStudio.TestPlatform.ObjectModel;

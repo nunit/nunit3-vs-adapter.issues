@@ -2,7 +2,7 @@
 
 Start Visual Studio first with `te-dump start` in the Issue1587 folder; it prints the pid.
 Usage (from the Issue1587 folder):
-    python harness/vs_cancel.py <pid>
+    python harness/VisualStudio/vs_cancel.py <pid>
 """
 import os
 import subprocess
