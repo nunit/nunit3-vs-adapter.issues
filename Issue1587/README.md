@@ -71,3 +71,28 @@ Microsoft.NET.Test.Sdk 18.13.0, NUnit3TestAdapter 6.4.0, NUnit 5.1.0-beta.1, net
 | `dotnet test` (VSTest), Ctrl+C      | No            | testhost dies on Ctrl+C                                                   |
 | `dotnet vstest`, Ctrl+C             | No            | Same                                                                      |
 | `dotnet test` (MTP), Ctrl+C         | Yes           | The SDK then reports `A test session start event was received without a corresponding test session end` |
+
+## GitHub Actions
+
+`.github/workflows/issue1587-cancel.yml` (run it by hand, `workflow_dispatch`) builds the repro, starts the test, and
+cancels its own run 5 seconds after the test has started. The `Report` step (`if: always()`) prints the log.
+On Linux, the `launch` input says how `dotnet test` is started (`harness/github-test.sh`):
+
+1. `plain`: `dotnet test` under the step's bash.
+2. `exec`: `exec dotnet test`, so `dotnet test` replaces bash.
+3. `group`: `dotnet test` in its own process group. bash passes SIGINT and SIGTERM on to the whole group.
+
+On cancel, GitHub sends SIGINT (Ctrl+C on Windows) to the step's top-level process only, waits 7.5 seconds, sends
+SIGTERM, waits 2.5 seconds and kills the process tree.
+
+Results, NUnit3TestAdapter 6.4.0:
+
+| Runner           | VSTest: teardowns ran | MTP: teardowns ran | Notes                                                                                   |
+|------------------|-----------------------|--------------------|-----------------------------------------------------------------------------------------|
+| Linux, `plain`   | No                    | No                 | bash gets the SIGINT and does not pass it on; dotnet is killed after 10 seconds         |
+| Linux, `exec`    | No                    | No                 | `dotnet test` gets it (MTP: `Canceling the test session...`), but the test app does not |
+| Linux, `group`   | No                    | Yes                | The whole group gets SIGINT, as in a terminal                                           |
+| Windows (pwsh)   | No                    | Yes                | Ctrl+C reaches every process on the console                                             |
+
+MTP with 6.4.0 also reports `A test session start event was received without a corresponding test session end`. That is
+issue 1580, fixed by PR 1568 in 6.5.
