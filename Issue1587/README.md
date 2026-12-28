@@ -76,7 +76,7 @@ Microsoft.NET.Test.Sdk 18.13.0, NUnit3TestAdapter 6.4.0, NUnit 5.1.0-beta.1, net
 
 | Host                                | Teardowns ran | Notes                                                                     |
 |-------------------------------------|---------------|---------------------------------------------------------------------------|
-| Visual Studio Test Explorer, Cancel | No            | Tests pane: `Test run aborted`. No `Cancel requested` from the adapter    |
+| Visual Studio Test Explorer, Cancel | No            | Sends `TestExecution.Abort`; testhost exits without calling the adapter  |
 | Visual Studio Test Explorer, MTP    | No            | First Cancel: nothing, the test runs on. Second Cancel: test app killed  |
 | VsCode `cancel`                     | Yes           | The adapter's cooperative stop ends the run within about 120 ms           |
 | VsCode `abort`                      | No            | testhost is killed, the same result as Visual Studio                       |
@@ -102,9 +102,49 @@ The MTP diagnostic log of the test app shows why:
    the adapter never hears of the cancel, and the test runs on.
 5. At the second Cancel, Visual Studio kills the test app.
 
-So Visual Studio's Cancel does not ask for a cooperative cancel with VSTest (it acts like `AbortTestRun`) or with MTP (it
-sends a shutdown, which the MTP server does not turn into a cancel of the running tests). Adapter 6.5 makes no
-difference.
+### Visual Studio with VSTest
+
+The vstest diagnostic log shows what Test Explorer sends. Start Visual Studio with `VSTEST_DIAG` set (vstest 17.2 and
+later); `vstest.console` and `testhost` inherit it:
+
+```cmd
+set VSTEST_DIAG=C:\Temp\vstestdiag\log.txt
+te-dump start
+python harness/VisualStudio/vs_cancel.py <pid from te-dump start>
+te-dump close --pid <pid>
+```
+
+The log of `vstest.console` (`log.txt`) at the Cancel:
+
+```text
+21:49:08.745 DesignModeClient.ProcessRequests: Processing Message: {"MessageType":"TestExecution.Abort"}
+21:49:08.746 TestRequestManager.AbortTestRun: Sending abort request.
+21:49:08.937 TestRunRequest:TestRunComplete: Starting. IsAborted:True IsCanceled:False.
+```
+
+The log of `testhost` (`log.host.*.txt`):
+
+```text
+21:49:08.750 TestRequestHandler.OnMessageReceived: received message: {"MessageType":"TestExecution.Abort"}
+21:49:08.751 BaseRunTests.Abort: Calling RaiseTestRunComplete
+21:49:08.798 Testhost process exiting.
+```
+
+1. Test Explorer sends `TestExecution.Abort`, not `TestExecution.Cancel`. That is `AbortTestRun`, not `CancelTestRun`.
+2. On an abort, `testhost` does not call the adapter's `ITestExecutor.Cancel()`. It reports the run as complete and exits
+   48 ms later, so NUnit gets no chance to stop the test or run the teardowns.
+3. VS Code sends `TestExecution.Cancel` (`CancelTestRun`). Then `testhost` calls `ITestExecutor.Cancel()`, the adapter
+   stops NUnit cooperatively, and the teardowns run (see `harness/VsCode`).
+
+### Summary for Visual Studio
+
+Visual Studio's Cancel never asks for a cooperative cancel:
+
+1. VSTest: it sends `TestExecution.Abort`, and `testhost` exits without calling the adapter.
+2. MTP: it asks the server to shut down, and the server does not cancel the running tests. A second Cancel kills the
+   test app.
+
+Adapter 6.5 makes no difference. The adapter can only act on a cancel that reaches it.
 
 ## GitHub Actions
 
@@ -227,4 +267,4 @@ happen in a separate `if: always()` step.
 2. A cancel from `timeout-minutes` or MTP `--timeout`.
 3. The exit code of `group` on a run that is not cancelled.
 4. A SIGINT to `testhost` only.
-5. Visual Studio 18.13.x, and the MTP diagnostic log with the VSTest-based Visual Studio run.
+5. Visual Studio 18.13.x.
