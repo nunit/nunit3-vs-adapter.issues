@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <Using Include="NUnit.Framework" />
+    <Compile Remove="harness/**" />
   </ItemGroup>
 
 </Project>
